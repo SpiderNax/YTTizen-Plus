@@ -29,6 +29,7 @@ class LiveLatencyMitigator {
         this.isCatchingUp = false;
         this.backoffUntil = 0;
         this.lastVideoId = null;
+        this.debugReason = '';
 
         this.hudEl = null;
         this.hudLatencyEl = null;
@@ -148,7 +149,7 @@ class LiveLatencyMitigator {
         }
     }
 
-    getDisplayLatency(bufferAhead) {
+    getLiveLatencyStat() {
         try {
             const stats = this.player && this.player.getStatsForNerds && this.player.getStatsForNerds();
             if (stats) {
@@ -156,14 +157,26 @@ class LiveLatencyMitigator {
                 if (raw !== undefined && raw !== null) {
                     const parsed = parseFloat(String(raw));
                     if (Number.isFinite(parsed) && parsed >= 0) {
-                        return `${parsed.toFixed(1)}s`;
+                        return parsed;
                     }
                 }
             }
         } catch (_) {
-            // Fall through to bufferAhead estimate
+            // Ignore
         }
-        return `~${bufferAhead.toFixed(1)}s`;
+        return null;
+    }
+
+    getDisplayLatency(bufferAhead, behindLive) {
+        const bufStr = `~${bufferAhead.toFixed(1)}`;
+        const liveStat = this.getLiveLatencyStat();
+        if (liveStat !== null) {
+            return `${bufStr}/${liveStat.toFixed(1)}s`;
+        }
+        if (behindLive !== null && behindLive !== undefined) {
+            return `${bufStr}/${behindLive.toFixed(1)}s`;
+        }
+        return `${bufStr}/--s`;
     }
 
     getHudMode() {
@@ -180,7 +193,7 @@ class LiveLatencyMitigator {
         }
         this.observedProgressBar = progressBar;
         this.controlsObserver = new MutationObserver(() => {
-            this.updateHud(this.getBufferAhead());
+            this.updateHud(this.getBufferAhead(), this.getBehindLive());
         });
         this.controlsObserver.observe(progressBar, {
             attributes: true,
@@ -196,7 +209,7 @@ class LiveLatencyMitigator {
         return false;
     }
 
-    updateHud(bufferAhead) {
+    updateHud(bufferAhead, behindLive) {
         const hudMode = this.getHudMode();
         if (hudMode === 'off') {
             this.hideHud();
@@ -225,8 +238,9 @@ class LiveLatencyMitigator {
         this.updateHudPosition();
 
         const rate = Number.isFinite(this.video.playbackRate) ? this.video.playbackRate : 1;
-        this.hudLatencyEl.textContent = this.getDisplayLatency(bufferAhead);
-        this.hudSpeedEl.textContent = `(${rate.toFixed(2)}x)`;
+        this.hudLatencyEl.textContent = this.getDisplayLatency(bufferAhead, behindLive);
+        const tag = this.debugReason ? ` [${this.debugReason}]` : '';
+        this.hudSpeedEl.textContent = `(${rate.toFixed(2)}x)${tag}`;
         this.hudSpeedEl.style.color =
             this.isCatchingUp && rate > 1.01 ? '#6ee7b7' : 'rgba(255, 255, 255, 0.85)';
 
@@ -372,8 +386,9 @@ class LiveLatencyMitigator {
         const mode = this.getMode();
 
         if (mode === 'off') {
+            this.debugReason = 'off';
             this.restoreBaseSpeed();
-            this.updateHud(bufferAhead);
+            this.updateHud(bufferAhead, behindLive);
             return;
         }
 
@@ -383,9 +398,10 @@ class LiveLatencyMitigator {
             const videoId = videoData && videoData.video_id;
             if (videoId && videoId !== this.lastVideoId) {
                 this.lastVideoId = videoId;
+                this.debugReason = 'new';
                 this.restoreBaseSpeed();
                 this.backoffUntil = Date.now() + 3000;
-                this.updateHud(bufferAhead);
+                this.updateHud(bufferAhead, behindLive);
                 return;
             }
         } catch (_) {
@@ -402,36 +418,47 @@ class LiveLatencyMitigator {
             !this.isLiveStream() ||
             this.isIntentionalDvrRewind(behindLive)
         ) {
+            if (this.video.paused) this.debugReason = 'pause';
+            else if (this.video.readyState < 3) this.debugReason = `rs${this.video.readyState}`;
+            else if (!this.isDefaultBaseSpeed()) this.debugReason = `spd${this.getBaseSpeed()}`;
+            else if (this.isIntentionalDvrRewind(behindLive)) this.debugReason = `dvr${Math.round(behindLive)}`;
+            else this.debugReason = 'guard';
             this.restoreBaseSpeed();
-            this.updateHud(bufferAhead);
+            this.updateHud(bufferAhead, behindLive);
             return;
         }
 
         if (Date.now() < this.backoffUntil) {
+            this.debugReason = 'bo';
             this.restoreBaseSpeed();
-            this.updateHud(bufferAhead);
+            this.updateHud(bufferAhead, behindLive);
             return;
         }
 
         const preset = PRESETS[mode];
 
         if (bufferAhead < preset.minBuffer) {
+            this.debugReason = 'min';
             this.restoreBaseSpeed();
-            this.updateHud(bufferAhead);
+            this.updateHud(bufferAhead, behindLive);
             return;
         }
 
-        const catchupMetric = behindLive !== null ? behindLive : bufferAhead;
+        // Use behindLive when valid and consistent (>= bufferAhead); fall back to bufferAhead otherwise
+        const catchupMetric =
+            behindLive !== null && behindLive >= bufferAhead ? behindLive : bufferAhead;
 
         if (!this.isCatchingUp && catchupMetric > preset.triggerBuffer) {
             this.isCatchingUp = true;
         } else if (this.isCatchingUp && catchupMetric <= preset.targetBuffer) {
+            this.debugReason = '';
             this.restoreBaseSpeed();
-            this.updateHud(bufferAhead);
+            this.updateHud(bufferAhead, behindLive);
             return;
         }
 
         if (this.isCatchingUp) {
+            this.debugReason = '';
             const excess = catchupMetric - preset.targetBuffer;
             // Smooth ramp: +0.03x per second of excess latency, clamped to [1.05, maxRate]
             const desiredRate = Math.min(
@@ -439,9 +466,11 @@ class LiveLatencyMitigator {
                 Math.max(1.05, 1 + excess * 0.03)
             );
             this.setPlaybackRate(desiredRate);
+        } else {
+            this.debugReason = '';
         }
 
-        this.updateHud(bufferAhead);
+        this.updateHud(bufferAhead, behindLive);
     }
 }
 
