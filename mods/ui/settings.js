@@ -463,6 +463,11 @@ export default function modernUI(update, parameters) {
                             value: 'off'
                         },
                         {
+                            name: t('settings.options.videoPlayer.options.liveLatencyMitigator.options.stable'),
+                            key: 'liveLatencyMitigator',
+                            value: 'stable'
+                        },
+                        {
                             name: t('settings.options.videoPlayer.options.liveLatencyMitigator.options.normal'),
                             key: 'liveLatencyMitigator',
                             value: 'normal'
