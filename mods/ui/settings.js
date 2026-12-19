@@ -421,6 +421,33 @@ export default function modernUI(update, parameters) {
                     value: 'hideRelatedVideosPlayer'
                 },
                 {
+                    name: t('settings.options.videoPlayer.options.liveLatencyMitigator.title'),
+                    icon: 'LIVE',
+                    value: null,
+                    menuId: 'tt-live-latency-mitigator',
+                    menuHeader: {
+                        title: t('settings.options.videoPlayer.options.liveLatencyMitigator.title'),
+                        subtitle: t('settings.options.videoPlayer.options.liveLatencyMitigator.subtitle')
+                    },
+                    options: [
+                        {
+                            name: t('settings.options.videoPlayer.options.liveLatencyMitigator.options.off'),
+                            key: 'liveLatencyMitigator',
+                            value: 'off'
+                        },
+                        {
+                            name: t('settings.options.videoPlayer.options.liveLatencyMitigator.options.normal'),
+                            key: 'liveLatencyMitigator',
+                            value: 'normal'
+                        },
+                        {
+                            name: t('settings.options.videoPlayer.options.liveLatencyMitigator.options.aggressive'),
+                            key: 'liveLatencyMitigator',
+                            value: 'aggressive'
+                        }
+                    ]
+                },
+                {
                     name: t('settings.options.videoPlayer.options.preferredVideoCodec.title'),
                     icon: 'VIDEO_QUALITY',
                     value: null,
