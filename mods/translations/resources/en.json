@@ -110,7 +110,23 @@
                     },
                     "codecAny": "Any",
                     "qualityAuto": "Auto",
-                    "hideRelatedVideosPlayer": "Hide Related Videos"
+                    "hideRelatedVideosPlayer": "Hide Related Videos",
+                    "liveLatencyMitigator": {
+                        "title": "Live Stream Latency Mitigator",
+                        "subtitle": "Automatically speeds up live streams slightly to catch up when playback drifts behind",
+                        "options": {
+                            "hudMode": {
+                                "title": "Live Latency & Speed Overlay",
+                                "subtitle": "Choose when to display the live latency and playback speed overlay",
+                                "controls": "With Player Controls",
+                                "always": "Always",
+                                "off": "Off"
+                            },
+                            "off": "Off",
+                            "normal": "Normal (up to 1.15x)",
+                            "aggressive": "Aggressive (up to 1.25x)"
+                        }
+                    }
                 }
             },
             "time": {

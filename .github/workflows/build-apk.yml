@@ -1,0 +1,151 @@
+name: Build YTTizen-Plus Userscript & Signed APK
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'mods/**'
+      - 'scripts/**'
+      - '.github/workflows/build-apk.yml'
+  schedule:
+    # Check daily at 06:00 UTC for new reisxd/TizenTubeCobalt releases
+    - cron: '0 6 * * *'
+  workflow_dispatch:
+    inputs:
+      force_release:
+        description: 'Force rebuild and republish APK release even if tag already exists'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+jobs:
+  build-userscript:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Build userScript.js
+        working-directory: mods
+        run: |
+          npm install
+          npm run build
+
+      - name: Update dist/u.js for jsDelivr
+        run: |
+          cp dist/userScript.js dist/u.js
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if ! git diff --quiet dist/u.js || [ -n "$(git status --porcelain dist/u.js)" ]; then
+            git add -f dist/u.js
+            git commit -m "chore: build dist/u.js [skip ci]"
+            git push
+          else
+            echo "dist/u.js is already up to date."
+          fi
+          curl -fsSL "https://purge.jsdelivr.net/gh/${{ github.repository }}@main/dist/u.js" || true
+
+  build-apk:
+    needs: build-userscript
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check upstream TizenTubeCobalt latest release
+        id: upstream
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          UPSTREAM_JSON=$(curl -fsSL https://api.github.com/repos/reisxd/TizenTubeCobalt/releases/latest)
+          TAG=$(echo "$UPSTREAM_JSON" | jq -r '.tag_name')
+          ARM64_URL=$(echo "$UPSTREAM_JSON" | jq -r '.assets[] | select(.name | test("arm64\\.apk$")) | .browser_download_url' | head -n1)
+          ARM_URL=$(echo "$UPSTREAM_JSON" | jq -r '.assets[] | select(.name | test("arm\\.apk$")) | .browser_download_url' | head -n1)
+
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "arm64_url=${ARM64_URL}" >> "$GITHUB_OUTPUT"
+          echo "arm_url=${ARM_URL}" >> "$GITHUB_OUTPUT"
+
+          if [ "${{ inputs.force_release }}" = "true" ] || ! gh release view "${TAG}" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            echo "should_build=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "should_build=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Skip if release is already up to date
+        if: steps.upstream.outputs.should_build != 'true'
+        run: |
+          echo "Release ${{ steps.upstream.outputs.tag }} already exists on ${{ github.repository }}. Nothing to do."
+
+      - name: Download upstream Cobalt APKs
+        if: steps.upstream.outputs.should_build == 'true'
+        run: |
+          mkdir -p work/in work/patched work/aligned work/signed
+          curl -fsSL -o work/in/cobalt-arm64.apk "${{ steps.upstream.outputs.arm64_url }}"
+          curl -fsSL -o work/in/cobalt-arm.apk "${{ steps.upstream.outputs.arm_url }}"
+
+      - name: Patch userscript URL (CSP-whitelisted jsDelivr @main)
+        if: steps.upstream.outputs.should_build == 'true'
+        run: |
+          CUSTOM_URL="https://cdn.jsdelivr.net/gh/${{ github.repository }}@main/dist/u.js"
+          python3 scripts/patch-apk.py --input work/in/cobalt-arm64.apk --output work/patched/arm64.apk --url "$CUSTOM_URL"
+          python3 scripts/patch-apk.py --input work/in/cobalt-arm.apk --output work/patched/arm.apk --url "$CUSTOM_URL"
+
+      - name: Zipalign and sign APKs
+        if: steps.upstream.outputs.should_build == 'true'
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          if [ -z "$RELEASE_KEYSTORE_BASE64" ]; then
+            echo "::error::Missing RELEASE_KEYSTORE_BASE64 secret! Add your keystore secrets in repo Settings -> Secrets and variables -> Actions."
+            exit 1
+          fi
+
+          BUILD_TOOLS=$(ls -d "${ANDROID_SDK_ROOT:-$ANDROID_HOME}"/build-tools/* | sort -V | tail -n1)
+          echo "Using Android build-tools: $BUILD_TOOLS"
+
+          echo "$RELEASE_KEYSTORE_BASE64" | base64 -d > work/release-keystore.jks
+
+          TAG="${{ steps.upstream.outputs.tag }}"
+          for ARCH in arm64 arm; do
+            "$BUILD_TOOLS/zipalign" -p -f 4 "work/patched/${ARCH}.apk" "work/aligned/${ARCH}.apk"
+            "$BUILD_TOOLS/apksigner" sign \
+              --ks work/release-keystore.jks \
+              --ks-key-alias "$RELEASE_KEY_ALIAS" \
+              --ks-pass "env:RELEASE_STORE_PASSWORD" \
+              --key-pass "env:RELEASE_KEY_PASSWORD" \
+              --out "work/signed/YTTizen-Plus-${TAG}-${ARCH}.apk" \
+              "work/aligned/${ARCH}.apk"
+            "$BUILD_TOOLS/apksigner" verify --verbose "work/signed/YTTizen-Plus-${TAG}-${ARCH}.apk"
+          done
+
+          rm -f work/release-keystore.jks
+
+      - name: Publish GitHub Release
+        if: steps.upstream.outputs.should_build == 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.upstream.outputs.tag }}
+          name: YTTizen-Plus ${{ steps.upstream.outputs.tag }}
+          body: |
+            Patched & signed **TizenTube Cobalt ${{ steps.upstream.outputs.tag }}** pointing to `SpiderNax/YTTizen-Plus` (`dist/u.js` via jsDelivr):
+            - **Live Stream Latency Mitigator** (Settings → Video Player Settings → Off / Normal / Aggressive)
+            - **Live Latency & Speed HUD Overlay** (toggleable in Settings)
+            - In-app updater pointing to `SpiderNax/YTTizen-Plus` releases
+          files: |
+            work/signed/YTTizen-Plus-${{ steps.upstream.outputs.tag }}-arm64.apk
+            work/signed/YTTizen-Plus-${{ steps.upstream.outputs.tag }}-arm.apk

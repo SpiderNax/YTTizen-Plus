@@ -10,6 +10,18 @@ import { pipToFullscreen } from '../features/pictureInPicture.js';
 import getCommandExecutor from './customCommandExecution.js';
 import { t } from 'i18next';
 
+const loadedScriptSrc = (document.currentScript && document.currentScript.src) || '';
+
+function getLoadedSourceLabel() {
+  if (loadedScriptSrc.indexOf('github.io') !== -1) {
+    return 'Loaded from GitHub Pages';
+  }
+  if (loadedScriptSrc.indexOf('jsdelivr.net') !== -1) {
+    return 'Loaded from jsDelivr';
+  }
+  return null;
+}
+
 // It just works, okay?
 const interval = setInterval(() => {
   const videoElement = document.querySelector('video');
@@ -227,6 +239,12 @@ function execute_once_dom_loaded() {
     setTimeout(() => {
       showToast(t('welcomeMsg.title'), t('welcomeMsg.subtitle'));
     }, 2000);
+    const sourceLabel = getLoadedSourceLabel();
+    if (sourceLabel) {
+      setTimeout(() => {
+        showToast('YTTizen-Plus', sourceLabel);
+      }, 5500);
+    }
   }
 
   if (configRead('reloadHomeOnStartup')) {
