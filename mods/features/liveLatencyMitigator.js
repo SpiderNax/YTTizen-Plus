@@ -267,20 +267,30 @@ class LiveLatencyMitigator {
         return this.video.duration === Infinity;
     }
 
-    isIntentionalDvrRewind() {
-        if (!this.player || !this.video) return false;
+    getBehindLive() {
+        if (!this.player) return null;
         try {
             const duration = this.player.getDuration && this.player.getDuration();
-            if (Number.isFinite(duration) && duration > 0) {
-                const behindLive = duration - this.video.currentTime;
-                if (behindLive > MAX_DVR_OFFSET_SECONDS) {
-                    return true;
-                }
+            const current = this.player.getCurrentTime && this.player.getCurrentTime();
+            if (
+                Number.isFinite(duration) &&
+                Number.isFinite(current) &&
+                duration > 0 &&
+                current >= 0
+            ) {
+                return Math.max(0, duration - current);
             }
         } catch (_) {
             // Ignore
         }
-        return false;
+        return null;
+    }
+
+    isIntentionalDvrRewind(behindLive) {
+        if (behindLive === undefined) {
+            behindLive = this.getBehindLive();
+        }
+        return behindLive !== null && behindLive > MAX_DVR_OFFSET_SECONDS;
     }
 
     getBufferAhead() {
@@ -336,7 +346,10 @@ class LiveLatencyMitigator {
     }
 
     tick() {
-        // Re-acquire video element if YouTube recreated it
+        // Re-acquire player or video element if YouTube recreated them
+        if (!this.player || !document.contains(this.player)) {
+            this.player = document.querySelector('.html5-video-player');
+        }
         const currentVideo = document.querySelector('video');
         if (currentVideo && currentVideo !== this.video) {
             if (this.video) {
@@ -355,6 +368,7 @@ class LiveLatencyMitigator {
         }
 
         const bufferAhead = this.getBufferAhead();
+        const behindLive = this.getBehindLive();
         const mode = this.getMode();
 
         if (mode === 'off') {
@@ -386,7 +400,7 @@ class LiveLatencyMitigator {
             this.video.readyState < 3 ||
             !this.isDefaultBaseSpeed() ||
             !this.isLiveStream() ||
-            this.isIntentionalDvrRewind()
+            this.isIntentionalDvrRewind(behindLive)
         ) {
             this.restoreBaseSpeed();
             this.updateHud(bufferAhead);
@@ -407,17 +421,19 @@ class LiveLatencyMitigator {
             return;
         }
 
-        if (!this.isCatchingUp && bufferAhead > preset.triggerBuffer) {
+        const catchupMetric = behindLive !== null ? behindLive : bufferAhead;
+
+        if (!this.isCatchingUp && catchupMetric > preset.triggerBuffer) {
             this.isCatchingUp = true;
-        } else if (this.isCatchingUp && bufferAhead <= preset.targetBuffer) {
+        } else if (this.isCatchingUp && catchupMetric <= preset.targetBuffer) {
             this.restoreBaseSpeed();
             this.updateHud(bufferAhead);
             return;
         }
 
         if (this.isCatchingUp) {
-            const excess = bufferAhead - preset.targetBuffer;
-            // Smooth ramp: +0.03x per second of excess buffer, clamped to [1.05, maxRate]
+            const excess = catchupMetric - preset.targetBuffer;
+            // Smooth ramp: +0.03x per second of excess latency, clamped to [1.05, maxRate]
             const desiredRate = Math.min(
                 preset.maxRate,
                 Math.max(1.05, 1 + excess * 0.03)
