@@ -12,7 +12,8 @@ const interval = setInterval(() => {
 
 function execute_once_dom_loaded_speed() {
     document.querySelector('video').addEventListener('canplay', () => {
-        document.getElementsByTagName('video')[0].playbackRate = configRead('videoSpeed');;
+        if (window.liveLatencyMitigator && window.liveLatencyMitigator.isCatchingUp) return;
+        document.getElementsByTagName('video')[0].playbackRate = configRead('videoSpeed');
     });
 
     const eventHandler = (evt) => {
