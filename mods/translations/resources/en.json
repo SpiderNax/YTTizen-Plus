@@ -123,6 +123,7 @@
                                 "off": "Off"
                             },
                             "off": "Off",
+                            "stable": "Stable (up to 1.15x)",
                             "normal": "Normal (up to 1.15x)",
                             "aggressive": "Aggressive (up to 1.25x)"
                         }
