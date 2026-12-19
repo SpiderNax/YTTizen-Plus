@@ -149,19 +149,31 @@ class LiveLatencyMitigator {
     }
 
     getLiveLatencyStat() {
+        if (!this.player) return null;
+        const sources = [];
         try {
-            const stats = this.player && this.player.getStatsForNerds && this.player.getStatsForNerds();
-            if (stats) {
-                const raw = stats.live_latency || stats.liveLatency;
-                if (raw !== undefined && raw !== null) {
-                    const parsed = parseFloat(String(raw));
-                    if (Number.isFinite(parsed) && parsed >= 0) {
-                        return parsed;
-                    }
-                }
+            if (this.player.getStatsForNerds) sources.push(this.player.getStatsForNerds());
+        } catch (_) {}
+        try {
+            if (this.player.getVideoStats) sources.push(this.player.getVideoStats());
+        } catch (_) {}
+
+        for (const stats of sources) {
+            if (!stats || typeof stats !== 'object') continue;
+            const direct = stats.live_latency ?? stats.liveLatency ?? stats.live_latency_secs;
+            const candidates = direct !== undefined && direct !== null
+                ? [['live_latency', direct]]
+                : Object.entries(stats).filter(([k]) => /latency/i.test(k));
+
+            for (const [key, raw] of candidates) {
+                if (raw === undefined || raw === null) continue;
+                const match = String(raw).match(/(\d+(?:\.\d+)?)/);
+                if (!match) continue;
+                let val = parseFloat(match[1]);
+                if (!Number.isFinite(val) || val < 0) continue;
+                if (/ms$/i.test(key) && val > 100) val = val / 1000;
+                return val;
             }
-        } catch (_) {
-            // Ignore
         }
         return null;
     }
@@ -177,29 +189,30 @@ class LiveLatencyMitigator {
     getHudMode() {
         const mode = configRead('liveLatencyHudMode');
         if (mode === 'always' || mode === 'off' || mode === 'controls') return mode;
-        return 'controls';
+        return 'always';
     }
 
     ensureControlsObserver() {
-        const progressBar = document.querySelector('ytlr-progress-bar');
-        if (!progressBar || progressBar === this.observedProgressBar) return;
+        const watchDefault = document.querySelector('ytlr-watch-default');
+        if (!watchDefault || watchDefault === this.observedProgressBar) return;
         if (this.controlsObserver) {
             this.controlsObserver.disconnect();
         }
-        this.observedProgressBar = progressBar;
+        this.observedProgressBar = watchDefault;
         this.controlsObserver = new MutationObserver(() => {
             this.updateHud(this.getBufferAhead());
         });
-        this.controlsObserver.observe(progressBar, {
+        this.controlsObserver.observe(watchDefault, {
             attributes: true,
             attributeFilter: ['hybridnavfocusable'],
         });
     }
 
     arePlayerControlsVisible() {
-        const progressBar = document.querySelector('ytlr-progress-bar');
-        if (progressBar) {
-            return progressBar.getAttribute('hybridnavfocusable') !== 'false';
+        const watchDefault = document.querySelector('ytlr-watch-default');
+        if (watchDefault) {
+            // When video is playing cleanly (controls hidden), ytlr-watch-default has hybridnavfocusable="true"
+            return watchDefault.getAttribute('hybridnavfocusable') !== 'true';
         }
         return false;
     }
