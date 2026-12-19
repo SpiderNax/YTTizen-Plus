@@ -72,7 +72,7 @@ const defaultConfig = {
   enableShrinkingThumbnails: false,
   hideRelatedVideosPlayer: false,
   liveLatencyMitigator: 'normal',
-  liveLatencyHudMode: 'controls',
+  liveLatencyHudMode: 'always',
 };
 
 let localConfig;
