@@ -1,6 +1,13 @@
 import { configRead, configChangeEmitter } from '../config.js';
 
 const PRESETS = {
+    stable: {
+        targetBuffer: 4.5,
+        triggerBuffer: 6.5,
+        minBuffer: 2.0,
+        maxRate: 1.15,
+        stallBackoffMs: 12000,
+    },
     normal: {
         targetBuffer: 2.5,
         triggerBuffer: 4.5,
