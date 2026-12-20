@@ -204,10 +204,12 @@ class LiveLatencyMitigator {
                 if (stats.resolution) {
                     const m = String(stats.resolution).match(/(\d+)x(\d+)(?:@([\d.]+))?/);
                     if (m) {
+                        const width = parseInt(m[1], 10);
                         const height = parseInt(m[2], 10);
+                        const shortSide = Math.min(width, height);
                         const fps = m[3] ? Math.round(parseFloat(m[3])) : 0;
-                        if (height > 0) {
-                            resolution = fps > 30 ? `${height}p${fps}` : `${height}p`;
+                        if (shortSide > 0) {
+                            resolution = fps > 30 ? `${shortSide}p${fps}` : `${shortSide}p`;
                         }
                     }
                 }
@@ -225,7 +227,10 @@ class LiveLatencyMitigator {
         }
 
         if (!resolution && this.video && this.video.videoHeight > 0) {
-            resolution = `${this.video.videoHeight}p`;
+            const shortSide = this.video.videoWidth > 0
+                ? Math.min(this.video.videoWidth, this.video.videoHeight)
+                : this.video.videoHeight;
+            resolution = `${shortSide}p`;
         }
 
         return [resolution, codec].filter(Boolean).join(' ');
