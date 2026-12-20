@@ -373,6 +373,35 @@ function customAction(action, parameters) {
             }
             break;
         }
+        case 'JUMP_TO_LIVE': {
+            try {
+                const player = document.querySelector('.html5-video-player');
+                const video = document.querySelector('video');
+                if (player && typeof player.seekToLiveHead === 'function') {
+                    player.seekToLiveHead();
+                } else if (player && typeof player.seekTo === 'function' && typeof player.getDuration === 'function') {
+                    const duration = player.getDuration();
+                    if (Number.isFinite(duration) && duration > 0) {
+                        player.seekTo(duration, true);
+                    }
+                } else if (video && video.buffered && video.buffered.length > 0) {
+                    const liveEnd = video.buffered.end(video.buffered.length - 1);
+                    if (Number.isFinite(liveEnd) && liveEnd > video.currentTime) {
+                        video.currentTime = Math.max(video.currentTime, liveEnd - 0.5);
+                    }
+                }
+                if (video && video.paused) {
+                    video.play().catch(() => {});
+                }
+                if (window.liveLatencyMitigator) {
+                    window.liveLatencyMitigator.restoreBaseSpeed();
+                }
+                showToast('TizenTube', 'Jumped to Live');
+            } catch (err) {
+                console.error('TizenTube: failed to jump to live:', err);
+            }
+            break;
+        }
     }
 }
 

@@ -123,6 +123,32 @@ function applyPatches() {
             }
         }
 
+        if (engagementActionButton) {
+            const origJumpToLive = inst[engagementActionButton];
+            inst[engagementActionButton] = function () {
+                const res = origJumpToLive.apply(this, arguments);
+                const isLive = window.liveLatencyMitigator && window.liveLatencyMitigator.isLiveStream();
+                if (isLive && !res.find(item => item.type === 'TRANSPORT_CONTROLS_BUTTON_TYPE_JUMP_TO_LIVE')) {
+                    res.push({
+                        type: 'TRANSPORT_CONTROLS_BUTTON_TYPE_JUMP_TO_LIVE',
+                        button: {
+                            buttonRenderer: ButtonRenderer(
+                                false,
+                                'Jump to Live',
+                                'LIVE',
+                                {
+                                    customAction: {
+                                        action: 'JUMP_TO_LIVE',
+                                    }
+                                }
+                            )
+                        }
+                    });
+                }
+                return res;
+            };
+        }
+
         if (!configRead('enableSuperThanksButton')) {
             const origEngagementActionButton = inst[engagementActionButton];
             inst[engagementActionButton] = function () {
