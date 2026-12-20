@@ -323,6 +323,20 @@ function customAction(action, parameters) {
             }
             window.screenTurnedOffAt = Date.now();
             break;
+        case 'REFRESH_PAGE':
+            try {
+                resolveCommand({
+                    signalAction: {
+                        signal: 'SOFT_RELOAD_PAGE'
+                    }
+                });
+                setTimeout(() => {
+                    showToast('TizenTube', 'Refreshed successfully');
+                }, 400);
+            } catch (err) {
+                console.error('TizenTube: failed to refresh page:', err);
+            }
+            break;
     }
 }
 

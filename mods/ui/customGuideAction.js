@@ -104,6 +104,27 @@ JSON.parse = function () {
                 }
             }
         }
+
+        // Inject native Refresh button right next to Search in the primary guide section
+        const primaryItems = r.items[0].guideSectionRenderer.items;
+        const alreadyHasRefresh = primaryItems.some(
+            item => item.guideEntryRenderer?.navigationEndpoint?.customAction?.action === 'REFRESH_PAGE'
+        );
+        if (!alreadyHasRefresh) {
+            const refreshItem = GuideEntryRenderer(
+                'Refresh',
+                {
+                    customAction: {
+                        action: 'REFRESH_PAGE'
+                    }
+                },
+                'REFRESH'
+            );
+            const searchIdx = primaryItems.findIndex(
+                item => item.guideEntryRenderer?.navigationEndpoint?.searchEndpoint
+            );
+            primaryItems.splice(searchIdx !== -1 ? searchIdx + 1 : 0, 0, refreshItem);
+        }
     }
 
     return r;
