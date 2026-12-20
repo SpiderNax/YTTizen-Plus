@@ -40,6 +40,7 @@ class LiveLatencyMitigator {
         this.hudEl = null;
         this.hudLatencyEl = null;
         this.hudSpeedEl = null;
+        this.hudStreamInfoEl = null;
         this.controlsObserver = null;
         this.observedProgressBar = null;
 
@@ -131,14 +132,20 @@ class LiveLatencyMitigator {
         speedSpan.style.marginLeft = '0.35rem';
         speedSpan.style.color = 'rgba(255, 255, 255, 0.85)';
 
+        const streamInfoSpan = document.createElement('span');
+        streamInfoSpan.style.marginLeft = '0.45rem';
+        streamInfoSpan.style.color = 'rgba(255, 255, 255, 0.72)';
+
         container.appendChild(dot);
         container.appendChild(latencySpan);
         container.appendChild(speedSpan);
+        container.appendChild(streamInfoSpan);
         document.body.appendChild(container);
 
         this.hudEl = container;
         this.hudLatencyEl = latencySpan;
         this.hudSpeedEl = speedSpan;
+        this.hudStreamInfoEl = streamInfoSpan;
         this.updateHudPosition();
 
         return container;
@@ -183,6 +190,43 @@ class LiveLatencyMitigator {
             }
         }
         return null;
+    }
+
+    getStreamInfo() {
+        let resolution = '';
+        let codec = '';
+
+        try {
+            const stats = this.player && this.player.getStatsForNerds && this.player.getStatsForNerds();
+            if (stats) {
+                if (stats.resolution) {
+                    const m = String(stats.resolution).match(/(\d+)x(\d+)(?:@([\d.]+))?/);
+                    if (m) {
+                        const height = parseInt(m[2], 10);
+                        const fps = m[3] ? Math.round(parseFloat(m[3])) : 0;
+                        if (height > 0) {
+                            resolution = fps > 30 ? `${height}p${fps}` : `${height}p`;
+                        }
+                    }
+                }
+
+                const rawCodec = stats.codecs || stats.video_codec || stats.mime_type || '';
+                const videoCodecPart = String(rawCodec).split('/')[0];
+                if (/av01/i.test(videoCodecPart)) codec = 'AV1';
+                else if (/vp0?9/i.test(videoCodecPart)) codec = 'VP9';
+                else if (/vp0?8/i.test(videoCodecPart)) codec = 'VP8';
+                else if (/avc1|h\.?264/i.test(videoCodecPart)) codec = 'AVC';
+                else if (/hev1|hvc1|hevc/i.test(videoCodecPart)) codec = 'HEVC';
+            }
+        } catch (_) {
+            // Ignore
+        }
+
+        if (!resolution && this.video && this.video.videoHeight > 0) {
+            resolution = `${this.video.videoHeight}p`;
+        }
+
+        return [resolution, codec].filter(Boolean).join(' ');
     }
 
     getDisplayLatency(bufferAhead) {
@@ -257,6 +301,12 @@ class LiveLatencyMitigator {
         this.hudSpeedEl.textContent = `(${rate.toFixed(2)}x)`;
         this.hudSpeedEl.style.color =
             this.isCatchingUp && rate > 1.01 ? '#6ee7b7' : 'rgba(255, 255, 255, 0.85)';
+
+        if (this.hudStreamInfoEl) {
+            const info = this.getStreamInfo();
+            this.hudStreamInfoEl.textContent = info;
+            this.hudStreamInfoEl.style.display = info ? 'inline' : 'none';
+        }
 
         hud.style.display = 'flex';
     }
