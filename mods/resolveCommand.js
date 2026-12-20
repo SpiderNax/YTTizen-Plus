@@ -36,6 +36,10 @@ export function patchResolveCommand() {
 
             const ogResolve = window._yttv[key].instance.resolveCommand;
             window._yttv[key].instance.resolveCommand = function (cmd, _) {
+                if (cmd?.browseEndpoint || cmd?.searchEndpoint || cmd?.watchEndpoint) {
+                    window.__ttRefreshFocused = false;
+                }
+
                 if (cmd.setClientSettingEndpoint) {
                     // Command to change client settings. Use TizenTube configuration to change settings.
                     for (const settings of cmd.setClientSettingEndpoint.settingDatas) {
@@ -324,21 +328,36 @@ function customAction(action, parameters) {
             window.screenTurnedOffAt = Date.now();
             break;
         case 'REFRESH_PAGE':
-            try {
-                resolveCommand({
-                    signalAction: {
-                        signal: 'SOFT_RELOAD_PAGE'
-                    }
-                });
-                setTimeout(() => {
-                    showToast('TizenTube', 'Refreshed successfully');
-                }, 400);
-            } catch (err) {
-                console.error('TizenTube: failed to refresh page:', err);
+            if (Date.now() - (window.__ttLastEnterAt || 0) < 400) {
+                triggerRefreshPage();
+            } else {
+                // Focused via Up/Down navigation; wait for OK/Enter press
+                window.__ttRefreshFocused = true;
             }
             break;
     }
 }
+
+let lastRefreshAt = 0;
+function triggerRefreshPage() {
+    const now = Date.now();
+    if (now - lastRefreshAt < 1000) return;
+    lastRefreshAt = now;
+    window.__ttRefreshFocused = false;
+    try {
+        resolveCommand({
+            signalAction: {
+                signal: 'SOFT_RELOAD_PAGE'
+            }
+        });
+        setTimeout(() => {
+            showToast('TizenTube', 'Refreshed successfully');
+        }, 400);
+    } catch (err) {
+        console.error('TizenTube: failed to refresh page:', err);
+    }
+}
+window.__ttTriggerRefresh = triggerRefreshPage;
 
 // YouTube moved the "Not interested" / "Don't recommend channel" feedback tokens
 // out of the long press menu into an engagement panel (see getFeedbackPanel in

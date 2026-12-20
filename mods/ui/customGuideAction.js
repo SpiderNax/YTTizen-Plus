@@ -118,7 +118,7 @@ JSON.parse = function () {
                         action: 'REFRESH_PAGE'
                     }
                 },
-                'REFRESH'
+                'SEARCH_HISTORY'
             );
             const searchIdx = primaryItems.findIndex(
                 item => item.guideEntryRenderer?.navigationEndpoint?.searchEndpoint
@@ -138,3 +138,20 @@ configChangeEmitter.addEventListener('configChange', (e) => {
         }
     }
 });
+
+// Ensure sidebar Refresh only triggers on OK/Enter press, never on hover/focus
+document.addEventListener('keydown', (evt) => {
+    if (evt.keyCode === 13 || evt.key === 'Enter') {
+        window.__ttLastEnterAt = Date.now();
+        if (window.__ttRefreshFocused) {
+            window.__ttRefreshFocused = false;
+            evt.preventDefault();
+            evt.stopPropagation();
+            if (typeof window.__ttTriggerRefresh === 'function') {
+                window.__ttTriggerRefresh();
+            }
+        }
+    } else if ([37, 38, 39, 40, 27, 8].includes(evt.keyCode)) {
+        window.__ttRefreshFocused = false;
+    }
+}, true);
