@@ -137,6 +137,29 @@ export function patchResolveCommand() {
                         ])
                     );
 
+                    const currentMitigatorMode = configRead('liveLatencyMitigator');
+                    const isMitigatorOn = currentMitigatorMode && currentMitigatorMode !== 'off';
+                    const mitigatorSubtitle = isMitigatorOn
+                        ? currentMitigatorMode.charAt(0).toUpperCase() + currentMitigatorMode.slice(1)
+                        : 'Off';
+
+                    cmd.openPopupAction.popup.overlaySectionRenderer.overlay.overlayTwoPanelRenderer.actionPanel.overlayPanelRenderer.content.overlayPanelItemListRenderer.items.splice(3, 0,
+                        buttonItem(
+                            { title: t('settings.options.videoPlayer.options.liveLatencyMitigator.title'), subtitle: mitigatorSubtitle },
+                            { icon: 'LIVE', secondaryIcon: isMitigatorOn ? 'CHECK_BOX' : 'CHECK_BOX_OUTLINE_BLANK' }, [
+                            {
+                                customAction: {
+                                    action: 'TOGGLE_LIVE_MITIGATOR'
+                                }
+                            },
+                            {
+                                signalAction: {
+                                    signal: 'POPUP_BACK'
+                                }
+                            }
+                        ])
+                    );
+
                     if (window.h5vcc && window.h5vcc.tizentube && window.h5vcc.tizentube.HasSystemFeature &&
                         window.h5vcc.tizentube.HasSystemFeature('android.software.picture_in_picture')) {
                         cmd.openPopupAction.popup.overlaySectionRenderer.overlay.overlayTwoPanelRenderer.actionPanel.overlayPanelRenderer.content.overlayPanelItemListRenderer.items.splice(3, 0,
@@ -335,6 +358,21 @@ function customAction(action, parameters) {
                 window.__ttRefreshFocused = true;
             }
             break;
+        case 'TOGGLE_LIVE_MITIGATOR': {
+            const current = configRead('liveLatencyMitigator');
+            if (current && current !== 'off') {
+                configWrite('liveLatencyMitigatorLastMode', current);
+                configWrite('liveLatencyMitigator', 'off');
+                showToast('TizenTube', 'Live Latency Mitigator: Off');
+            } else {
+                const last = configRead('liveLatencyMitigatorLastMode');
+                const nextMode = (last === 'stable' || last === 'normal' || last === 'aggressive') ? last : 'normal';
+                configWrite('liveLatencyMitigator', nextMode);
+                const label = nextMode.charAt(0).toUpperCase() + nextMode.slice(1);
+                showToast('TizenTube', `Live Latency Mitigator: On (${label})`);
+            }
+            break;
+        }
     }
 }
 
