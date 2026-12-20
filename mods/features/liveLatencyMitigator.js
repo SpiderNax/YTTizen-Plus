@@ -38,6 +38,7 @@ class LiveLatencyMitigator {
         this.lastVideoId = null;
 
         this.hudEl = null;
+        this.hudDotEl = null;
         this.hudLatencyEl = null;
         this.hudSpeedEl = null;
         this.hudStreamInfoEl = null;
@@ -143,6 +144,7 @@ class LiveLatencyMitigator {
         document.body.appendChild(container);
 
         this.hudEl = container;
+        this.hudDotEl = dot;
         this.hudLatencyEl = latencySpan;
         this.hudSpeedEl = speedSpan;
         this.hudStreamInfoEl = streamInfoSpan;
@@ -278,8 +280,7 @@ class LiveLatencyMitigator {
         if (
             !this.video ||
             window.location.href.indexOf('watch') === -1 ||
-            this.video.ended ||
-            !this.isLiveStream()
+            this.video.ended
         ) {
             this.hideHud();
             return;
@@ -293,19 +294,43 @@ class LiveLatencyMitigator {
             }
         }
 
+        const isLive = this.isLiveStream();
+        const streamInfo = this.getStreamInfo();
+        if (!isLive && !streamInfo) {
+            this.hideHud();
+            return;
+        }
+
         const hud = this.ensureHud();
         this.updateHudPosition();
 
-        const rate = Number.isFinite(this.video.playbackRate) ? this.video.playbackRate : 1;
-        this.hudLatencyEl.textContent = this.getDisplayLatency(bufferAhead);
-        this.hudSpeedEl.textContent = `(${rate.toFixed(2)}x)`;
-        this.hudSpeedEl.style.color =
-            this.isCatchingUp && rate > 1.01 ? '#6ee7b7' : 'rgba(255, 255, 255, 0.85)';
+        if (isLive) {
+            const rate = Number.isFinite(this.video.playbackRate) ? this.video.playbackRate : 1;
+            this.hudDotEl.style.display = 'inline-block';
+            this.hudLatencyEl.style.display = 'inline';
+            this.hudLatencyEl.textContent = this.getDisplayLatency(bufferAhead);
+            this.hudSpeedEl.style.display = 'inline';
+            this.hudSpeedEl.textContent = `(${rate.toFixed(2)}x)`;
+            this.hudSpeedEl.style.color =
+                this.isCatchingUp && rate > 1.01 ? '#6ee7b7' : 'rgba(255, 255, 255, 0.85)';
 
-        if (this.hudStreamInfoEl) {
-            const info = this.getStreamInfo();
-            this.hudStreamInfoEl.textContent = info;
-            this.hudStreamInfoEl.style.display = info ? 'inline' : 'none';
+            if (this.hudStreamInfoEl) {
+                this.hudStreamInfoEl.textContent = streamInfo;
+                this.hudStreamInfoEl.style.marginLeft = '0.45rem';
+                this.hudStreamInfoEl.style.color = 'rgba(255, 255, 255, 0.72)';
+                this.hudStreamInfoEl.style.display = streamInfo ? 'inline' : 'none';
+            }
+        } else {
+            this.hudDotEl.style.display = 'none';
+            this.hudLatencyEl.style.display = 'none';
+            this.hudSpeedEl.style.display = 'none';
+
+            if (this.hudStreamInfoEl) {
+                this.hudStreamInfoEl.textContent = streamInfo;
+                this.hudStreamInfoEl.style.marginLeft = '0';
+                this.hudStreamInfoEl.style.color = '#ffffff';
+                this.hudStreamInfoEl.style.display = 'inline';
+            }
         }
 
         hud.style.display = 'flex';
