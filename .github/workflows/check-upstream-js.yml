@@ -1,0 +1,164 @@
+name: Check Upstream JS Updates
+
+on:
+  schedule:
+    # Check daily at 06:15 UTC for new JS commits in reisxd/TizenTube
+    - cron: '15 6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  check-upstream-js:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Compare against reisxd/TizenTube (mods/)
+        id: compare
+        env:
+          UPSTREAM_REPO: reisxd/TizenTube
+          UPSTREAM_BRANCH: main
+          WATCH_PATH: mods/
+        run: |
+          git fetch "https://github.com/${UPSTREAM_REPO}.git" "${UPSTREAM_BRANCH}"
+
+          JS_COUNT=$(git rev-list --no-merges --count "HEAD..FETCH_HEAD" -- "${WATCH_PATH}")
+          TOTAL_COUNT=$(git rev-list --count "HEAD..FETCH_HEAD")
+          UPSTREAM_SHA=$(git rev-parse FETCH_HEAD)
+          SHORT_UPSTREAM_SHA=$(git rev-parse --short FETCH_HEAD)
+          MERGE_BASE=$(git merge-base HEAD FETCH_HEAD || echo "")
+
+          echo "js_count=${JS_COUNT}" >> "$GITHUB_OUTPUT"
+          echo "total_count=${TOTAL_COUNT}" >> "$GITHUB_OUTPUT"
+          echo "upstream_sha=${UPSTREAM_SHA}" >> "$GITHUB_OUTPUT"
+          echo "short_upstream_sha=${SHORT_UPSTREAM_SHA}" >> "$GITHUB_OUTPUT"
+          echo "merge_base=${MERGE_BASE}" >> "$GITHUB_OUTPUT"
+
+          echo "JS commits behind (${WATCH_PATH}): ${JS_COUNT}"
+          echo "Total commits behind: ${TOTAL_COUNT}"
+
+          COMMITS_FILE="${RUNNER_TEMP}/upstream_js_commits.md"
+          if [ "${JS_COUNT}" -gt 0 ]; then
+            git log --no-merges --format="- [\`%h\`](https://github.com/${UPSTREAM_REPO}/commit/%H) %s (%ad)" --date=short "HEAD..FETCH_HEAD" -- "${WATCH_PATH}" > "${COMMITS_FILE}"
+            if [ ! -s "${COMMITS_FILE}" ]; then
+              git log --format="- [\`%h\`](https://github.com/${UPSTREAM_REPO}/commit/%H) %s (%ad)" --date=short "HEAD..FETCH_HEAD" -- "${WATCH_PATH}" > "${COMMITS_FILE}"
+            fi
+          else
+            : > "${COMMITS_FILE}"
+          fi
+
+      - name: Create, update, or close tracking issue
+        uses: actions/github-script@v7
+        env:
+          UPSTREAM_REPO: reisxd/TizenTube
+          UPSTREAM_BRANCH: main
+          WATCH_PATH: mods/
+          JS_COUNT: ${{ steps.compare.outputs.js_count }}
+          TOTAL_COUNT: ${{ steps.compare.outputs.total_count }}
+          UPSTREAM_SHA: ${{ steps.compare.outputs.upstream_sha }}
+          SHORT_UPSTREAM_SHA: ${{ steps.compare.outputs.short_upstream_sha }}
+          MERGE_BASE: ${{ steps.compare.outputs.merge_base }}
+        with:
+          script: |
+            const fs = require('fs');
+            const path = require('path');
+
+            const upstreamRepo = process.env.UPSTREAM_REPO;
+            const upstreamBranch = process.env.UPSTREAM_BRANCH;
+            const watchPath = process.env.WATCH_PATH;
+            const jsCount = Number(process.env.JS_COUNT);
+            const totalCount = Number(process.env.TOTAL_COUNT);
+            const upstreamSha = process.env.UPSTREAM_SHA;
+            const shortUpstreamSha = process.env.SHORT_UPSTREAM_SHA;
+            const mergeBase = process.env.MERGE_BASE;
+            const marker = '<!-- upstream-js-check -->';
+
+            const commitsPath = path.join(process.env.RUNNER_TEMP, 'upstream_js_commits.md');
+            const commitsList = fs.existsSync(commitsPath) ? fs.readFileSync(commitsPath, 'utf8').trim() : '';
+
+            const { data: openIssues } = await github.rest.issues.listForRepo({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              state: 'open',
+              per_page: 100,
+            });
+
+            const existing = openIssues.find(
+              (issue) => !issue.pull_request && issue.body && issue.body.includes(marker)
+            );
+
+            if (jsCount === 0) {
+              if (existing) {
+                await github.rest.issues.createComment({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  issue_number: existing.number,
+                  body: `Up to date with \`${upstreamRepo}@${shortUpstreamSha}\` for \`${watchPath}\`. Closing this tracking issue.`,
+                });
+                await github.rest.issues.update({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  issue_number: existing.number,
+                  state: 'closed',
+                });
+                console.log(`Closed issue #${existing.number} (now up to date).`);
+              } else {
+                console.log(`Up to date with ${upstreamRepo}@${shortUpstreamSha} for ${watchPath}.`);
+              }
+              return;
+            }
+
+            const labelWord = jsCount === 1 ? 'commit' : 'commits';
+            const title = `Upstream JS updates: ${jsCount} ${labelWord} behind ${upstreamRepo}`;
+
+            const compareLine = mergeBase
+              ? `Compare changes: https://github.com/${upstreamRepo}/compare/${mergeBase.slice(0, 12)}...${shortUpstreamSha}`
+              : `Upstream HEAD: https://github.com/${upstreamRepo}/commit/${upstreamSha}`;
+
+            const body = [
+              marker,
+              `\`${context.repo.owner}/${context.repo.repo}\` is **${jsCount} ${labelWord} behind** [\`${upstreamRepo}\`](https://github.com/${upstreamRepo}) in \`${watchPath}\` (${totalCount} total commits behind on \`${upstreamBranch}\`).`,
+              '',
+              compareLine,
+              '',
+              '### Upstream JS commits',
+              commitsList || '_See compare link above._',
+              '',
+              '### How to sync',
+              '```bash',
+              `git fetch upstream ${upstreamBranch}`,
+              `git merge upstream/${upstreamBranch}`,
+              '```',
+              '',
+              '_This issue is automatically updated daily and closed once the upstream JS commits are merged._',
+            ].join('\n');
+
+            if (existing) {
+              if (existing.title === title && existing.body === body) {
+                console.log(`Issue #${existing.number} is already up to date.`);
+                return;
+              }
+              await github.rest.issues.update({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: existing.number,
+                title,
+                body,
+              });
+              console.log(`Updated existing issue #${existing.number}.`);
+            } else {
+              const created = await github.rest.issues.create({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                title,
+                body,
+                labels: ['upstream-js'],
+              });
+              console.log(`Created issue #${created.data.number}.`);
+            }
