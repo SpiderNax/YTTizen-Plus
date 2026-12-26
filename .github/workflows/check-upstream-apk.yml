@@ -1,0 +1,116 @@
+name: Check Upstream APK Releases
+
+on:
+  schedule:
+    # Check daily at 06:00 UTC for new reisxd/TizenTubeCobalt APK releases
+    - cron: '0 6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  check-upstream-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check latest reisxd/TizenTubeCobalt release
+        uses: actions/github-script@v7
+        env:
+          UPSTREAM_REPO: reisxd/TizenTubeCobalt
+        with:
+          script: |
+            const upstreamRepo = process.env.UPSTREAM_REPO;
+            const marker = '<!-- upstream-apk-check -->';
+
+            const [upstreamOwner, upstreamName] = upstreamRepo.split('/');
+            const { data: upstreamRelease } = await github.rest.repos.getLatestRelease({
+              owner: upstreamOwner,
+              repo: upstreamName,
+            });
+
+            const upstreamTag = upstreamRelease.tag_name;
+            const upstreamUrl = upstreamRelease.html_url;
+            const publishedAt = (upstreamRelease.published_at || '').slice(0, 10);
+
+            console.log(`Latest upstream APK release: ${upstreamTag} (${publishedAt})`);
+
+            // Check if we already built a release for (or mentioning) this upstream tag
+            const { data: myReleases } = await github.rest.repos.listReleases({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              per_page: 20,
+            });
+
+            const alreadyBuilt = myReleases.some((rel) => {
+              const body = rel.body || '';
+              return rel.tag_name === upstreamTag || body.includes(`TizenTube Cobalt ${upstreamTag}`);
+            });
+
+            const { data: openIssues } = await github.rest.issues.listForRepo({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              state: 'open',
+              per_page: 100,
+            });
+
+            const existing = openIssues.find(
+              (issue) => !issue.pull_request && issue.body && issue.body.includes(marker)
+            );
+
+            if (alreadyBuilt) {
+              if (existing) {
+                await github.rest.issues.createComment({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  issue_number: existing.number,
+                  body: `Upstream \`${upstreamRepo} ${upstreamTag}\` is now built in your releases. Closing this issue.`,
+                });
+                await github.rest.issues.update({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  issue_number: existing.number,
+                  state: 'closed',
+                });
+                console.log(`Closed issue #${existing.number} (release already built).`);
+              } else {
+                console.log(`Already up to date with ${upstreamRepo} ${upstreamTag}.`);
+              }
+              return;
+            }
+
+            const title = `New upstream APK available: ${upstreamRepo} ${upstreamTag}`;
+            const body = [
+              marker,
+              `A new APK release is available from [\`${upstreamRepo}\`](${upstreamUrl}): **\`${upstreamTag}\`** (published ${publishedAt}).`,
+              '',
+              'No APK was built automatically. When you are ready to build your own signed APK (`com.spidernax.yttizenplus`):',
+              '1. Open **Actions → Build YTTizen-Plus Userscript & Signed APK**.',
+              '2. Click **Run workflow** (check `force_release` only if rebuilding an existing tag).',
+              '',
+              `_Release notes: ${upstreamUrl}_`,
+            ].join('\n');
+
+            if (existing) {
+              if (existing.title === title && existing.body === body) {
+                console.log(`Issue #${existing.number} is already up to date for ${upstreamTag}.`);
+                return;
+              }
+              await github.rest.issues.update({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: existing.number,
+                title,
+                body,
+              });
+              console.log(`Updated existing issue #${existing.number} for ${upstreamTag}.`);
+            } else {
+              const created = await github.rest.issues.create({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                title,
+                body,
+                labels: ['upstream-apk'],
+              });
+              console.log(`Created issue #${created.data.number} for ${upstreamTag}.`);
+            }

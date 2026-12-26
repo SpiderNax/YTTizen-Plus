@@ -8,9 +8,6 @@ on:
       - 'mods/**'
       - 'scripts/**'
       - '.github/workflows/build-apk.yml'
-  schedule:
-    # Check daily at 06:00 UTC for new reisxd/TizenTubeCobalt releases
-    - cron: '0 6 * * *'
   workflow_dispatch:
     inputs:
       force_release:
@@ -68,20 +65,12 @@ jobs:
         id: upstream
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          MIN_APP_VERSION: 2.1.0
         run: |
           UPSTREAM_JSON=$(curl -fsSL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" https://api.github.com/repos/reisxd/TizenTubeCobalt/releases/latest)
-          UPSTREAM_TAG=$(echo "$UPSTREAM_JSON" | jq -r '.tag_name')
-          UPSTREAM_VER="${UPSTREAM_TAG#v}"
+          TAG=$(echo "$UPSTREAM_JSON" | jq -r '.tag_name')
           ARM64_URL=$(echo "$UPSTREAM_JSON" | jq -r '.assets[] | select(.name | test("arm64\\.apk$")) | .browser_download_url' | head -n1)
           ARM_URL=$(echo "$UPSTREAM_JSON" | jq -r '.assets[] | select(.name | test("arm\\.apk$")) | .browser_download_url' | head -n1)
 
-          # Use MIN_APP_VERSION if it is newer than upstream Cobalt's tag
-          HIGHEST_VER=$(printf '%s\n%s\n' "$UPSTREAM_VER" "$MIN_APP_VERSION" | sort -V | tail -n1)
-          TAG="v${HIGHEST_VER}"
-
-          echo "upstream_tag=${UPSTREAM_TAG}" >> "$GITHUB_OUTPUT"
-          echo "app_version=${HIGHEST_VER}" >> "$GITHUB_OUTPUT"
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
           echo "arm64_url=${ARM64_URL}" >> "$GITHUB_OUTPUT"
           echo "arm_url=${ARM_URL}" >> "$GITHUB_OUTPUT"
@@ -104,19 +93,16 @@ jobs:
           curl -fsSL -o work/in/cobalt-arm64.apk "${{ steps.upstream.outputs.arm64_url }}"
           curl -fsSL -o work/in/cobalt-arm.apk "${{ steps.upstream.outputs.arm_url }}"
 
-      - name: Rename package ID and set app version
+      - name: Rename package ID to com.spidernax.yttizenplus
         if: steps.upstream.outputs.should_build == 'true'
         env:
           NEW_PACKAGE: com.spidernax.yttizenplus
-          APP_VERSION: ${{ steps.upstream.outputs.app_version }}
           APKTOOL_VERSION: 2.11.1
         run: |
           curl -fsSL -o work/apktool.jar "https://github.com/iBotPeaches/Apktool/releases/download/v${APKTOOL_VERSION}/apktool_${APKTOOL_VERSION}.jar"
           for ARCH in arm64 arm; do
             java -jar work/apktool.jar d -s -f "work/in/cobalt-${ARCH}.apk" -o "work/decoded-${ARCH}"
             python3 scripts/rename-package.py --manifest "work/decoded-${ARCH}/AndroidManifest.xml" --new-package "$NEW_PACKAGE"
-            sed -i -E "s/^([[:space:]]*versionName:[[:space:]]*).*/\1'${APP_VERSION}'/" "work/decoded-${ARCH}/apktool.yml"
-            grep -n "versionName" "work/decoded-${ARCH}/apktool.yml" || true
             java -jar work/apktool.jar b --use-aapt2 "work/decoded-${ARCH}" -o "work/renamed/cobalt-${ARCH}.apk"
           done
 
@@ -167,7 +153,7 @@ jobs:
           tag_name: ${{ steps.upstream.outputs.tag }}
           name: YTTizen-Plus ${{ steps.upstream.outputs.tag }}
           body: |
-            Patched & signed **YTTizen-Plus ${{ steps.upstream.outputs.tag }}** (`com.spidernax.yttizenplus`, based on **TizenTube Cobalt ${{ steps.upstream.outputs.upstream_tag }}**) pointing to `SpiderNax/YTTizen-Plus` (`dist/u.js` via jsDelivr):
+            Patched & signed **YTTizen-Plus ${{ steps.upstream.outputs.tag }}** (`com.spidernax.yttizenplus`, based on **TizenTube Cobalt ${{ steps.upstream.outputs.tag }}**) pointing to `SpiderNax/YTTizen-Plus` (`dist/u.js` via jsDelivr):
             - **Live Stream Latency Mitigator** (Settings → Video Player Settings → Off / Normal / Aggressive)
             - **Live Latency & Speed HUD Overlay** (toggleable in Settings)
             - In-app updater pointing to `SpiderNax/YTTizen-Plus` releases

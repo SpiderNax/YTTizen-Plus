@@ -1,4 +1,4 @@
-name: Check Upstream JS Updates
+name: Check & Auto-Sync Upstream JS
 
 on:
   schedule:
@@ -7,11 +7,11 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
   issues: write
 
 jobs:
-  check-upstream-js:
+  sync-upstream-js:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -19,13 +19,21 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Compare against reisxd/TizenTube (mods/)
-        id: compare
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Check and try auto-merging reisxd/TizenTube
+        id: sync
         env:
           UPSTREAM_REPO: reisxd/TizenTube
           UPSTREAM_BRANCH: main
           WATCH_PATH: mods/
         run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
           git fetch "https://github.com/${UPSTREAM_REPO}.git" "${UPSTREAM_BRANCH}"
 
           JS_COUNT=$(git rev-list --no-merges --count "HEAD..FETCH_HEAD" -- "${WATCH_PATH}")
@@ -44,26 +52,69 @@ jobs:
           echo "Total commits behind: ${TOTAL_COUNT}"
 
           COMMITS_FILE="${RUNNER_TEMP}/upstream_js_commits.md"
-          if [ "${JS_COUNT}" -gt 0 ]; then
-            git log --no-merges --format="- [\`%h\`](https://github.com/${UPSTREAM_REPO}/commit/%H) %s (%ad)" --date=short "HEAD..FETCH_HEAD" -- "${WATCH_PATH}" > "${COMMITS_FILE}"
-            if [ ! -s "${COMMITS_FILE}" ]; then
-              git log --format="- [\`%h\`](https://github.com/${UPSTREAM_REPO}/commit/%H) %s (%ad)" --date=short "HEAD..FETCH_HEAD" -- "${WATCH_PATH}" > "${COMMITS_FILE}"
-            fi
-          else
+          CONFLICTS_FILE="${RUNNER_TEMP}/upstream_js_conflicts.txt"
+          : > "${CONFLICTS_FILE}"
+
+          if [ "${JS_COUNT}" -eq 0 ]; then
             : > "${COMMITS_FILE}"
+            echo "status=up_to_date" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
 
-      - name: Create, update, or close tracking issue
+          git log --no-merges --format="- [\`%h\`](https://github.com/${UPSTREAM_REPO}/commit/%H) %s (%ad)" --date=short "HEAD..FETCH_HEAD" -- "${WATCH_PATH}" > "${COMMITS_FILE}"
+          if [ ! -s "${COMMITS_FILE}" ]; then
+            git log --format="- [\`%h\`](https://github.com/${UPSTREAM_REPO}/commit/%H) %s (%ad)" --date=short "HEAD..FETCH_HEAD" -- "${WATCH_PATH}" > "${COMMITS_FILE}"
+          fi
+
+          # Attempt merge without committing so we can inspect conflicts safely
+          if git merge --no-commit --no-ff FETCH_HEAD; then
+            echo "Merge succeeded with no conflicts."
+          else
+            CONFLICTS=$(git diff --name-only --diff-filter=U)
+            NON_DIST_CONFLICTS=$(echo "$CONFLICTS" | grep -v '^dist/' || true)
+
+            if [ -n "$NON_DIST_CONFLICTS" ]; then
+              echo "Source conflicts detected:"
+              echo "$NON_DIST_CONFLICTS" | tee "${CONFLICTS_FILE}"
+              git merge --abort
+              echo "status=conflict" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+
+            # Only generated dist/ files conflicted; we will rebuild them from mods/
+            echo "Only dist/ files conflicted; rebuilding from merged mods/..."
+            echo "$CONFLICTS" | while IFS= read -r f; do
+              [ -n "$f" ] && git checkout --ours -- "$f" && git add "$f"
+            done
+          fi
+
+          # Rebuild userscript to verify the merged JS compiles cleanly
+          if (cd mods && npm install && npm run build); then
+            cp dist/userScript.js dist/u.js
+            git add -A
+            git commit -m "chore: auto-sync upstream JS from ${UPSTREAM_REPO}@${SHORT_UPSTREAM_SHA} [skip ci]"
+            git push origin HEAD:main
+            sleep 15
+            curl -fsSL "https://purge.jsdelivr.net/gh/${{ github.repository }}@main/dist/u.js" || true
+            echo "status=synced" >> "$GITHUB_OUTPUT"
+          else
+            echo "Build failed after merging upstream JS; aborting."
+            git merge --abort 2>/dev/null || git reset --hard HEAD
+            echo "status=build_failed" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Manage tracking issue
         uses: actions/github-script@v7
         env:
           UPSTREAM_REPO: reisxd/TizenTube
           UPSTREAM_BRANCH: main
           WATCH_PATH: mods/
-          JS_COUNT: ${{ steps.compare.outputs.js_count }}
-          TOTAL_COUNT: ${{ steps.compare.outputs.total_count }}
-          UPSTREAM_SHA: ${{ steps.compare.outputs.upstream_sha }}
-          SHORT_UPSTREAM_SHA: ${{ steps.compare.outputs.short_upstream_sha }}
-          MERGE_BASE: ${{ steps.compare.outputs.merge_base }}
+          STATUS: ${{ steps.sync.outputs.status }}
+          JS_COUNT: ${{ steps.sync.outputs.js_count }}
+          TOTAL_COUNT: ${{ steps.sync.outputs.total_count }}
+          UPSTREAM_SHA: ${{ steps.sync.outputs.upstream_sha }}
+          SHORT_UPSTREAM_SHA: ${{ steps.sync.outputs.short_upstream_sha }}
+          MERGE_BASE: ${{ steps.sync.outputs.merge_base }}
         with:
           script: |
             const fs = require('fs');
@@ -72,6 +123,7 @@ jobs:
             const upstreamRepo = process.env.UPSTREAM_REPO;
             const upstreamBranch = process.env.UPSTREAM_BRANCH;
             const watchPath = process.env.WATCH_PATH;
+            const status = process.env.STATUS;
             const jsCount = Number(process.env.JS_COUNT);
             const totalCount = Number(process.env.TOTAL_COUNT);
             const upstreamSha = process.env.UPSTREAM_SHA;
@@ -80,7 +132,9 @@ jobs:
             const marker = '<!-- upstream-js-check -->';
 
             const commitsPath = path.join(process.env.RUNNER_TEMP, 'upstream_js_commits.md');
+            const conflictsPath = path.join(process.env.RUNNER_TEMP, 'upstream_js_conflicts.txt');
             const commitsList = fs.existsSync(commitsPath) ? fs.readFileSync(commitsPath, 'utf8').trim() : '';
+            const conflictsList = fs.existsSync(conflictsPath) ? fs.readFileSync(conflictsPath, 'utf8').trim() : '';
 
             const { data: openIssues } = await github.rest.issues.listForRepo({
               owner: context.repo.owner,
@@ -93,7 +147,7 @@ jobs:
               (issue) => !issue.pull_request && issue.body && issue.body.includes(marker)
             );
 
-            if (jsCount === 0) {
+            if (status === 'up_to_date') {
               if (existing) {
                 await github.rest.issues.createComment({
                   owner: context.repo.owner,
@@ -107,37 +161,68 @@ jobs:
                   issue_number: existing.number,
                   state: 'closed',
                 });
-                console.log(`Closed issue #${existing.number} (now up to date).`);
-              } else {
-                console.log(`Up to date with ${upstreamRepo}@${shortUpstreamSha} for ${watchPath}.`);
               }
+              console.log(`Up to date with ${upstreamRepo}@${shortUpstreamSha}.`);
+              return;
+            }
+
+            if (status === 'synced') {
+              if (existing) {
+                await github.rest.issues.createComment({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  issue_number: existing.number,
+                  body: [
+                    `Automatically synced **${jsCount} upstream JS commit(s)** from \`${upstreamRepo}@${shortUpstreamSha}\`, rebuilt \`dist/u.js\`, and purged the jsDelivr cache.`,
+                    '',
+                    commitsList,
+                  ].join('\n'),
+                });
+                await github.rest.issues.update({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  issue_number: existing.number,
+                  state: 'closed',
+                });
+              }
+              console.log(`Auto-synced ${jsCount} JS commit(s) and purged jsDelivr.`);
               return;
             }
 
             const labelWord = jsCount === 1 ? 'commit' : 'commits';
-            const title = `Upstream JS updates: ${jsCount} ${labelWord} behind ${upstreamRepo}`;
+            const reason = status === 'build_failed'
+              ? 'build failed after merge'
+              : 'merge conflicts detected';
+            const title = `Upstream JS updates (${reason}): ${jsCount} ${labelWord} behind ${upstreamRepo}`;
 
             const compareLine = mergeBase
               ? `Compare changes: https://github.com/${upstreamRepo}/compare/${mergeBase.slice(0, 12)}...${shortUpstreamSha}`
               : `Upstream HEAD: https://github.com/${upstreamRepo}/commit/${upstreamSha}`;
 
+            const conflictSection = conflictsList
+              ? ['### Conflicting files', '```text', conflictsList, '```', ''].join('\n')
+              : '';
+
             const body = [
               marker,
-              `\`${context.repo.owner}/${context.repo.repo}\` is **${jsCount} ${labelWord} behind** [\`${upstreamRepo}\`](https://github.com/${upstreamRepo}) in \`${watchPath}\` (${totalCount} total commits behind on \`${upstreamBranch}\`).`,
+              `Auto-sync from [\`${upstreamRepo}\`](https://github.com/${upstreamRepo}) could not complete (**${reason}**). \`main\` was left untouched.`,
+              '',
+              `Your repo is **${jsCount} ${labelWord} behind** in \`${watchPath}\` (${totalCount} total commits behind on \`${upstreamBranch}\`).`,
               '',
               compareLine,
               '',
+              conflictSection,
               '### Upstream JS commits',
               commitsList || '_See compare link above._',
               '',
-              '### How to sync',
+              '### How to sync manually',
               '```bash',
               `git fetch upstream ${upstreamBranch}`,
               `git merge upstream/${upstreamBranch}`,
               '```',
               '',
-              '_This issue is automatically updated daily and closed once the upstream JS commits are merged._',
-            ].join('\n');
+              '_This issue is automatically updated daily and closed once the upstream JS commits are synced._',
+            ].filter((line) => line !== undefined).join('\n');
 
             if (existing) {
               if (existing.title === title && existing.body === body) {
