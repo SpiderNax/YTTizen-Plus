@@ -61,6 +61,38 @@ function applyPatches() {
             }
         }
 
+        const jumpToLiveCommand = {
+            "type": "TRANSPORT_CONTROLS_BUTTON_TYPE_JUMP_TO_LIVE",
+            "button": {
+                "buttonRenderer": ButtonRenderer(
+                    false,
+                    'Jump to Live',
+                    'LIVE',
+                    {
+                        customAction: {
+                            action: 'JUMP_TO_LIVE',
+                        }
+                    }
+                )
+            }
+        };
+
+        const statsForNerdsCommand = {
+            "type": "TRANSPORT_CONTROLS_BUTTON_TYPE_STATS_FOR_NERDS",
+            "button": {
+                "buttonRenderer": ButtonRenderer(
+                    false,
+                    'Stats for nerds',
+                    'VISIBILITY',
+                    {
+                        customAction: {
+                            action: 'TOGGLE_STATS_FOR_NERDS',
+                        }
+                    }
+                )
+            }
+        };
+
         const settingActionGroup = functions.find(func => {
             return func.rhs.includes('TRANSPORT_CONTROLS_BUTTON_TYPE_PLAYBACK_SETTINGS');
         }).left.split('.')[1];
@@ -68,14 +100,24 @@ function applyPatches() {
         if (!settingActionGroup) return inst;
 
         const origSettingActionGroup = inst[settingActionGroup];
-        if (configRead('enableMPButton')) {
-            inst[settingActionGroup] = function () {
-                const res = origSettingActionGroup.apply(this, arguments);
-                const idx = res.findIndex(item => item.type === 'TRANSPORT_CONTROLS_BUTTON_TYPE_PLAYBACK_SETTINGS');
-                res.find(item => item.type === 'TRANSPORT_CONTROLS_BUTTON_TYPE_PIP') || res.splice(idx, 0, pipCommand);
-                return res;
+        inst[settingActionGroup] = function () {
+            const res = origSettingActionGroup.apply(this, arguments);
+            const settingsIdx = () => {
+                const i = res.findIndex(item => item.type === 'TRANSPORT_CONTROLS_BUTTON_TYPE_PLAYBACK_SETTINGS');
+                return i !== -1 ? i : res.length;
             };
-        }
+            if (configRead('enableMPButton') && !res.find(item => item.type === 'TRANSPORT_CONTROLS_BUTTON_TYPE_PIP')) {
+                res.splice(settingsIdx(), 0, pipCommand);
+            }
+            const isLive = window.liveLatencyMitigator && window.liveLatencyMitigator.isLiveStream();
+            if (isLive && !res.find(item => item.type === 'TRANSPORT_CONTROLS_BUTTON_TYPE_JUMP_TO_LIVE')) {
+                res.splice(settingsIdx(), 0, jumpToLiveCommand);
+            }
+            if (!res.find(item => item.type === 'TRANSPORT_CONTROLS_BUTTON_TYPE_STATS_FOR_NERDS')) {
+                res.splice(settingsIdx(), 0, statsForNerdsCommand);
+            }
+            return res;
+        };
 
         const previousButtonName = functions.find(func => {
             if (func.rhs.includes('skipNextButton')) {
@@ -121,49 +163,6 @@ function applyPatches() {
                 });
                 return res;
             }
-        }
-
-        if (engagementActionButton) {
-            const origJumpToLive = inst[engagementActionButton];
-            inst[engagementActionButton] = function () {
-                const res = origJumpToLive.apply(this, arguments);
-                const isLive = window.liveLatencyMitigator && window.liveLatencyMitigator.isLiveStream();
-                if (isLive && !res.find(item => item.type === 'TRANSPORT_CONTROLS_BUTTON_TYPE_JUMP_TO_LIVE')) {
-                    res.push({
-                        type: 'TRANSPORT_CONTROLS_BUTTON_TYPE_JUMP_TO_LIVE',
-                        button: {
-                            buttonRenderer: ButtonRenderer(
-                                false,
-                                'Jump to Live',
-                                'LIVE',
-                                {
-                                    customAction: {
-                                        action: 'JUMP_TO_LIVE',
-                                    }
-                                }
-                            )
-                        }
-                    });
-                }
-                if (!res.find(item => item.type === 'TRANSPORT_CONTROLS_BUTTON_TYPE_STATS_FOR_NERDS')) {
-                    res.push({
-                        type: 'TRANSPORT_CONTROLS_BUTTON_TYPE_STATS_FOR_NERDS',
-                        button: {
-                            buttonRenderer: ButtonRenderer(
-                                false,
-                                'Stats for nerds',
-                                'BUG_REPORT',
-                                {
-                                    customAction: {
-                                        action: 'TOGGLE_STATS_FOR_NERDS',
-                                    }
-                                }
-                            )
-                        }
-                    });
-                }
-                return res;
-            };
         }
 
         if (!configRead('enableSuperThanksButton')) {
