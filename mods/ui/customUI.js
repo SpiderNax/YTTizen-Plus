@@ -145,6 +145,23 @@ function applyPatches() {
                         }
                     });
                 }
+                if (!res.find(item => item.type === 'TRANSPORT_CONTROLS_BUTTON_TYPE_STATS_FOR_NERDS')) {
+                    res.push({
+                        type: 'TRANSPORT_CONTROLS_BUTTON_TYPE_STATS_FOR_NERDS',
+                        button: {
+                            buttonRenderer: ButtonRenderer(
+                                false,
+                                'Stats for nerds',
+                                'BUG_REPORT',
+                                {
+                                    customAction: {
+                                        action: 'TOGGLE_STATS_FOR_NERDS',
+                                    }
+                                }
+                            )
+                        }
+                    });
+                }
                 return res;
             };
         }

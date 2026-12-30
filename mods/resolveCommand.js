@@ -402,6 +402,39 @@ function customAction(action, parameters) {
             }
             break;
         }
+        case 'TOGGLE_STATS_FOR_NERDS': {
+            try {
+                const player = document.querySelector('.html5-video-player') || document.getElementById('movie_player');
+                if (!player) {
+                    showToast('TizenTube', 'Player not ready');
+                    break;
+                }
+                const panel = document.querySelector('.html5-video-info-panel');
+                const domVisible = Boolean(panel && panel.style.display !== 'none' && getComputedStyle(panel).display !== 'none');
+                const isVisible = typeof player.isVideoInfoVisible === 'function'
+                    ? Boolean(player.isVideoInfoVisible())
+                    : domVisible;
+
+                if (isVisible) {
+                    if (typeof player.hideVideoInfo === 'function') {
+                        player.hideVideoInfo();
+                    } else if (typeof player.toggleVideoInfo === 'function') {
+                        player.toggleVideoInfo();
+                    }
+                    showToast('TizenTube', 'Stats for nerds: Off');
+                } else {
+                    if (typeof player.showVideoInfo === 'function') {
+                        player.showVideoInfo();
+                    } else if (typeof player.toggleVideoInfo === 'function') {
+                        player.toggleVideoInfo();
+                    }
+                    showToast('TizenTube', 'Stats for nerds: On');
+                }
+            } catch (err) {
+                console.error('TizenTube: failed to toggle stats for nerds:', err);
+            }
+            break;
+        }
     }
 }
 
