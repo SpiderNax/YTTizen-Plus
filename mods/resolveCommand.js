@@ -175,13 +175,45 @@ export function patchResolveCommand() {
 
                     if (window.h5vcc && window.h5vcc.tizentube && window.h5vcc.tizentube.HasSystemFeature &&
                         window.h5vcc.tizentube.HasSystemFeature('android.software.picture_in_picture')) {
-                        cmd.openPopupAction.popup.overlaySectionRenderer.overlay.overlayTwoPanelRenderer.actionPanel.overlayPanelRenderer.content.overlayPanelItemListRenderer.items.splice(3, 0,
+                        items.splice(3, 0,
                             buttonItem(
                                 { title: t('player.pictureInPicture') },
                                 { icon: 'TV' }, [
                                 {
                                     customAction: {
                                         action: 'ENTER_PIP'
+                                    }
+                                },
+                                {
+                                    signalAction: {
+                                        signal: 'POPUP_BACK'
+                                    }
+                                }
+                            ])
+                        );
+                    }
+
+                    // Move native Stats for nerds to the very top of the menu
+                    const statsIdx = items.findIndex((item) => {
+                        const clr = item?.compactLinkRenderer;
+                        const iconType = clr?.icon?.iconType || '';
+                        return /BUG|STATS|NERD/i.test(iconType) || /nerd/i.test(extractText(clr?.title));
+                    });
+                    if (statsIdx > 0) {
+                        const [statsItem] = items.splice(statsIdx, 1);
+                        items.unshift(statsItem);
+                    }
+
+                    // Add Jump to Live right under Stats for nerds on live streams
+                    const isLive = window.liveLatencyMitigator && window.liveLatencyMitigator.isLiveStream();
+                    if (isLive) {
+                        items.splice(statsIdx !== -1 ? 1 : 0, 0,
+                            buttonItem(
+                                { title: 'Jump to Live' },
+                                { icon: 'LIVE' }, [
+                                {
+                                    customAction: {
+                                        action: 'JUMP_TO_LIVE'
                                     }
                                 },
                                 {
@@ -515,6 +547,56 @@ function triggerRefreshPage() {
     }
 }
 window.__ttTriggerRefresh = triggerRefreshPage;
+
+// Press & hold OK (600ms) during fullscreen playback to toggle Stats for nerds
+if (!window.__ttOkLongPressBound) {
+    window.__ttOkLongPressBound = true;
+    let okHoldTimer = null;
+    let okLongPressHandled = false;
+
+    const clearOkHold = () => {
+        if (okHoldTimer) {
+            clearTimeout(okHoldTimer);
+            okHoldTimer = null;
+        }
+    };
+
+    const isFullscreenWatch = () => {
+        if (window.location.href.indexOf('watch') === -1) return false;
+        const watchDefault = document.querySelector('ytlr-watch-default');
+        return Boolean(watchDefault && watchDefault.getAttribute('hybridnavfocusable') === 'true');
+    };
+
+    document.addEventListener('keydown', (evt) => {
+        if (evt.keyCode === 13 || evt.key === 'Enter') {
+            if (okLongPressHandled) {
+                evt.preventDefault();
+                evt.stopPropagation();
+                return;
+            }
+            if (!evt.repeat && !okHoldTimer && isFullscreenWatch()) {
+                okHoldTimer = setTimeout(() => {
+                    okHoldTimer = null;
+                    okLongPressHandled = true;
+                    customAction('TOGGLE_STATS_FOR_NERDS');
+                }, 600);
+            }
+        } else {
+            clearOkHold();
+        }
+    }, true);
+
+    document.addEventListener('keyup', (evt) => {
+        if (evt.keyCode === 13 || evt.key === 'Enter') {
+            clearOkHold();
+            if (okLongPressHandled) {
+                okLongPressHandled = false;
+                evt.preventDefault();
+                evt.stopPropagation();
+            }
+        }
+    }, true);
+}
 
 // YouTube moved the "Not interested" / "Don't recommend channel" feedback tokens
 // out of the long press menu into an engagement panel (see getFeedbackPanel in
