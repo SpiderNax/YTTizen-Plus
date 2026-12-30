@@ -86,10 +86,11 @@ export function patchResolveCommand() {
                     // Patch the playback settings popup to use TizenTube speed settings
                     const items = cmd.openPopupAction.popup.overlaySectionRenderer.overlay.overlayTwoPanelRenderer.actionPanel.overlayPanelRenderer.content.overlayPanelItemListRenderer.items;
                     for (const item of items) {
-                        const iconType = item?.compactLinkRenderer?.icon?.iconType;
+                        const clr = item?.compactLinkRenderer;
+                        const iconType = clr?.icon?.iconType || '';
                         if (iconType === 'SLOW_MOTION_VIDEO' || iconType === 'SPEEDOMETER') {
-                            item.compactLinkRenderer.subtitle && (item.compactLinkRenderer.subtitle.simpleText = t('player.withTizenTube'));
-                            item.compactLinkRenderer.serviceEndpoint = {
+                            clr.subtitle && (clr.subtitle.simpleText = t('player.withTizenTube'));
+                            clr.serviceEndpoint = {
                                 clickTrackingParams: "null",
                                 signalAction: {
                                     customAction: {
@@ -98,6 +99,18 @@ export function patchResolveCommand() {
                                     }
                                 }
                             };
+                        } else if (
+                            /BUG|STATS|NERD/i.test(iconType) ||
+                            /nerd/i.test(extractText(clr?.title))
+                        ) {
+                            const nativeCmd = clr?.serviceEndpoint || clr?.command;
+                            if (nativeCmd) {
+                                try {
+                                    const cloned = JSON.parse(JSON.stringify(nativeCmd));
+                                    window.__ttNativeStatsCmd = cloned;
+                                    window.localStorage.setItem('tt_native_stats_cmd', JSON.stringify(cloned));
+                                } catch (_) {}
+                            }
                         }
                     }
 
@@ -405,31 +418,75 @@ function customAction(action, parameters) {
         case 'TOGGLE_STATS_FOR_NERDS': {
             try {
                 const player = document.querySelector('.html5-video-player') || document.getElementById('movie_player');
-                if (!player) {
-                    showToast('TizenTube', 'Player not ready');
-                    break;
-                }
-                const panel = document.querySelector('.html5-video-info-panel');
-                const domVisible = Boolean(panel && panel.style.display !== 'none' && getComputedStyle(panel).display !== 'none');
-                const isVisible = typeof player.isVideoInfoVisible === 'function'
+                const panel = document.querySelector(
+                    '.html5-video-info-panel, ytlr-video-stats, ytlr-stats-for-nerds, [class*="video-info-panel"], [class*="stats-for-nerds"]'
+                );
+                const isPanelVisible = (el) => Boolean(
+                    el &&
+                    el.style.display !== 'none' &&
+                    getComputedStyle(el).display !== 'none' &&
+                    getComputedStyle(el).visibility !== 'hidden'
+                );
+                const wasVisible = (player && typeof player.isVideoInfoVisible === 'function')
                     ? Boolean(player.isVideoInfoVisible())
-                    : domVisible;
+                    : isPanelVisible(panel);
+                const targetVisible = !wasVisible;
 
-                if (isVisible) {
-                    if (typeof player.hideVideoInfo === 'function') {
+                let toggled = false;
+
+                // 1. Prefer the exact native command captured from YouTube TV's playback-settings menu
+                let nativeCmd = window.__ttNativeStatsCmd;
+                if (!nativeCmd) {
+                    try {
+                        const saved = window.localStorage.getItem('tt_native_stats_cmd');
+                        if (saved) nativeCmd = JSON.parse(saved);
+                    } catch (_) {}
+                }
+                if (nativeCmd) {
+                    const cmdToRun = JSON.parse(JSON.stringify(nativeCmd));
+                    const setDatas = cmdToRun?.setClientSettingEndpoint?.settingDatas;
+                    if (Array.isArray(setDatas)) {
+                        for (const s of setDatas) {
+                            if ('boolValue' in s) s.boolValue = targetVisible;
+                        }
+                    }
+                    resolveCommand(cmdToRun);
+                    toggled = true;
+                }
+
+                // 2. Try YouTube TV's built-in signalAction & client setting commands
+                if (!toggled) {
+                    resolveCommand({
+                        signalAction: {
+                            signal: 'TOGGLE_STATS_FOR_NERDS'
+                        }
+                    });
+                    resolveCommand({
+                        setClientSettingEndpoint: {
+                            settingDatas: [
+                                {
+                                    clientSettingEnum: {
+                                        item: 'ENABLE_STATS_FOR_NERDS'
+                                    },
+                                    boolValue: targetVisible
+                                }
+                            ]
+                        }
+                    });
+                }
+
+                // 3. Fallback to HTML5 player methods (if exposed on this player build)
+                if (!toggled && player) {
+                    if (targetVisible && typeof player.showVideoInfo === 'function') {
+                        player.showVideoInfo();
+                    } else if (!targetVisible && typeof player.hideVideoInfo === 'function') {
                         player.hideVideoInfo();
                     } else if (typeof player.toggleVideoInfo === 'function') {
                         player.toggleVideoInfo();
                     }
-                    showToast('TizenTube', 'Stats for nerds: Off');
-                } else {
-                    if (typeof player.showVideoInfo === 'function') {
-                        player.showVideoInfo();
-                    } else if (typeof player.toggleVideoInfo === 'function') {
-                        player.toggleVideoInfo();
-                    }
-                    showToast('TizenTube', 'Stats for nerds: On');
                 }
+
+                showToast('TizenTube', targetVisible ? 'Stats for nerds: On' : 'Stats for nerds: Off');
             } catch (err) {
                 console.error('TizenTube: failed to toggle stats for nerds:', err);
             }
