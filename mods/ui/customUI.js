@@ -62,7 +62,8 @@ function applyPatches() {
         }
 
         const jumpToLiveCommand = {
-            "type": "TRANSPORT_CONTROLS_BUTTON_TYPE_JUMP_TO_LIVE",
+            "type": "TRANSPORT_CONTROLS_BUTTON_TYPE_FEATURED_ACTION",
+            "_ttId": "jump_to_live",
             "button": {
                 "buttonRenderer": ButtonRenderer(
                     false,
@@ -78,7 +79,8 @@ function applyPatches() {
         };
 
         const statsForNerdsCommand = {
-            "type": "TRANSPORT_CONTROLS_BUTTON_TYPE_STATS_FOR_NERDS",
+            "type": "TRANSPORT_CONTROLS_BUTTON_TYPE_SUPER_THANKS",
+            "_ttId": "stats_for_nerds",
             "button": {
                 "buttonRenderer": ButtonRenderer(
                     false,
@@ -110,10 +112,10 @@ function applyPatches() {
                 res.splice(settingsIdx(), 0, pipCommand);
             }
             const isLive = window.liveLatencyMitigator && window.liveLatencyMitigator.isLiveStream();
-            if (isLive && !res.find(item => item.type === 'TRANSPORT_CONTROLS_BUTTON_TYPE_JUMP_TO_LIVE')) {
+            if (isLive && !res.find(item => item._ttId === 'jump_to_live')) {
                 res.splice(settingsIdx(), 0, jumpToLiveCommand);
             }
-            if (!res.find(item => item.type === 'TRANSPORT_CONTROLS_BUTTON_TYPE_STATS_FOR_NERDS')) {
+            if (!res.find(item => item._ttId === 'stats_for_nerds')) {
                 res.splice(settingsIdx(), 0, statsForNerdsCommand);
             }
             return res;
