@@ -549,16 +549,23 @@ function triggerRefreshPage() {
 window.__ttTriggerRefresh = triggerRefreshPage;
 
 // Press & hold OK (600ms) during fullscreen playback to toggle Stats for nerds
+// without triggering the player controls; short press dispatches OK on release.
 if (!window.__ttOkLongPressBound) {
     window.__ttOkLongPressBound = true;
     let okHoldTimer = null;
+    let okIntercepted = false;
     let okLongPressHandled = false;
+    let okTarget = null;
+    let isSynthesizingOk = false;
 
     const clearOkHold = () => {
         if (okHoldTimer) {
             clearTimeout(okHoldTimer);
             okHoldTimer = null;
         }
+        okIntercepted = false;
+        okLongPressHandled = false;
+        okTarget = null;
     };
 
     const isFullscreenWatch = () => {
@@ -567,35 +574,83 @@ if (!window.__ttOkLongPressBound) {
         return Boolean(watchDefault && watchDefault.getAttribute('hybridnavfocusable') === 'true');
     };
 
+    const isOkKey = (evt) => evt.keyCode === 13 || evt.key === 'Enter';
+
+    const dispatchSyntheticOk = (target) => {
+        const dest = (target && target.isConnected) ? target : (document.activeElement || document);
+        const makeKeyEvt = (type) => {
+            const ev = new KeyboardEvent(type, {
+                key: 'Enter',
+                code: 'Enter',
+                keyCode: 13,
+                which: 13,
+                bubbles: true,
+                cancelable: true
+            });
+            try {
+                Object.defineProperty(ev, 'keyCode', { value: 13 });
+                Object.defineProperty(ev, 'which', { value: 13 });
+            } catch (_) {}
+            return ev;
+        };
+
+        isSynthesizingOk = true;
+        try {
+            dest.dispatchEvent(makeKeyEvt('keydown'));
+            dest.dispatchEvent(makeKeyEvt('keyup'));
+        } finally {
+            isSynthesizingOk = false;
+        }
+    };
+
     document.addEventListener('keydown', (evt) => {
-        if (evt.keyCode === 13 || evt.key === 'Enter') {
-            if (okLongPressHandled) {
+        if (isSynthesizingOk) return;
+        if (isOkKey(evt)) {
+            if (okIntercepted || okLongPressHandled) {
                 evt.preventDefault();
-                evt.stopPropagation();
+                evt.stopImmediatePropagation();
                 return;
             }
-            if (!evt.repeat && !okHoldTimer && isFullscreenWatch()) {
+            if (!evt.repeat && isFullscreenWatch()) {
+                evt.preventDefault();
+                evt.stopImmediatePropagation();
+                okIntercepted = true;
+                okLongPressHandled = false;
+                okTarget = evt.target;
                 okHoldTimer = setTimeout(() => {
                     okHoldTimer = null;
                     okLongPressHandled = true;
                     customAction('TOGGLE_STATS_FOR_NERDS');
                 }, 600);
             }
-        } else {
+        } else if (okIntercepted) {
             clearOkHold();
         }
     }, true);
 
+    document.addEventListener('keypress', (evt) => {
+        if (isSynthesizingOk) return;
+        if (isOkKey(evt) && (okIntercepted || okLongPressHandled)) {
+            evt.preventDefault();
+            evt.stopImmediatePropagation();
+        }
+    }, true);
+
     document.addEventListener('keyup', (evt) => {
-        if (evt.keyCode === 13 || evt.key === 'Enter') {
+        if (isSynthesizingOk) return;
+        if (isOkKey(evt) && (okIntercepted || okLongPressHandled)) {
+            evt.preventDefault();
+            evt.stopImmediatePropagation();
+            const wasLongPress = okLongPressHandled;
+            const target = okTarget;
             clearOkHold();
-            if (okLongPressHandled) {
-                okLongPressHandled = false;
-                evt.preventDefault();
-                evt.stopPropagation();
+            if (!wasLongPress) {
+                dispatchSyntheticOk(target);
             }
         }
     }, true);
+
+    window.addEventListener('blur', clearOkHold);
 }
 
 // YouTube moved the "Not interested" / "Don't recommend channel" feedback tokens
