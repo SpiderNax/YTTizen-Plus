@@ -71,22 +71,27 @@ jobs:
             echo "Merge succeeded with no conflicts."
           else
             CONFLICTS=$(git diff --name-only --diff-filter=U)
-            NON_DIST_CONFLICTS=$(echo "$CONFLICTS" | grep -v '^dist/' || true)
+            NON_IGNORED_CONFLICTS=$(echo "$CONFLICTS" | grep -vE '^(dist/|\.github/)' || true)
 
-            if [ -n "$NON_DIST_CONFLICTS" ]; then
+            if [ -n "$NON_IGNORED_CONFLICTS" ]; then
               echo "Source conflicts detected:"
-              echo "$NON_DIST_CONFLICTS" | tee "${CONFLICTS_FILE}"
+              echo "$NON_IGNORED_CONFLICTS" | tee "${CONFLICTS_FILE}"
               git merge --abort
               echo "status=conflict" >> "$GITHUB_OUTPUT"
               exit 0
             fi
 
-            # Only generated dist/ files conflicted; we will rebuild them from mods/
-            echo "Only dist/ files conflicted; rebuilding from merged mods/..."
+            # Only generated dist/ or .github/ files conflicted; keep ours and rebuild dist/
+            echo "Only dist/ or .github/ files conflicted; keeping ours and rebuilding from merged mods/..."
             echo "$CONFLICTS" | while IFS= read -r f; do
               [ -n "$f" ] && git checkout --ours -- "$f" && git add "$f"
             done
           fi
+
+          # Always keep our .github/ untouched (GITHUB_TOKEN cannot push .github/workflows/* changes)
+          git rm -rf --cached --ignore-unmatch .github/ >/dev/null 2>&1 || true
+          git checkout HEAD -- .github/
+          git clean -fd .github/
 
           # Rebuild userscript to verify the merged JS compiles cleanly
           if (cd mods && npm install && npm run build); then
