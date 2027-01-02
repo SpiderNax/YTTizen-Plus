@@ -193,6 +193,12 @@ function startServer() {
     }
 
     const proxyServer = http.createServer((request, response) => {
+        if (request.url === '/tizentube/ready' && request.method === 'GET') {
+            response.writeHead(200, { 'Content-Type': 'text/plain', 'Access-Control-Allow-Origin': '*' });
+            response.end('TizenTube proxy ready');
+            return;
+        }
+
         const targetUrl = url.parse(request.url);
 
         const targetRequest = http.request({
@@ -219,7 +225,7 @@ function startServer() {
         const hostname = reqUrl[0];
         const port = reqUrl[1] || 443;
 
-        if (hostname !== 'youtube.com' && !hostname.endsWith('.youtube.com')) {
+        if (hostname !== 'youtube.com' && hostname !== 'www.youtube.com') {
             return tunnel(
                 hostname,
                 Number(port),
@@ -236,7 +242,7 @@ function startServer() {
         );
     });
 
-    proxyServer.listen(proxyPort, '0.0.0.0');
+    return proxyServer.listen(proxyPort, '0.0.0.0');
 }
 
 module.exports = startServer;
